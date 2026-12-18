@@ -121,7 +121,7 @@ items=[];
 enemies=[];
 for(let i=0;i<13;i++){
 let x=125+i*105,y=155-(i%3)*14;
-platforms.push({x,y,w:76,h:10});
+platforms.push({x,y,w:60,h:10});
 items.push({x:x+35,y:y-25,taken:false});
 items.push({x:x+65,y:G-23,taken:false});
 if(i%2)enemies.push({x:x+85,start:x+85,dir:1});
