@@ -1,0 +1,320 @@
+
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ötlet Öntöde 3D – Mentsd meg a műhelyt!</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101a2d;color:#fff1d3;font-family:system-ui;text-align:center}
+main{max-width:700px;margin:auto;padding:12px}
+canvas{width:100%;background:#243951;border:3px solid #92b0bb;border-radius:12px;image-rendering:pixelated}
+button{border:2px solid #8ca5bd;border-radius:12px;background:#315575;color:white;font-size:20px;font-weight:bold;padding:13px 22px;touch-action:none;user-select:none}
+button:active{background:#6590ad}
+.controls{display:flex;justify-content:center;gap:10px;margin:12px}
+#status{min-height:38px}
+#coupon{display:none;background:#fff8e4;color:#263943;padding:18px;border:3px dashed #c69b42;border-radius:12px;margin:12px auto;max-width:380px}
+@media print{
+body>*{display:none}
+main{display:block!important}
+main>*{display:none!important}
+#coupon{display:block!important;position:absolute;inset:0;border:2px solid black}
+}
+</style>
+</head>
+<body>
+<main>
+<h2>🎮 ÖTLET ÖNTÖDE 3D</h2>
+<p>Mentsd meg a műhelyt!</p>
+<p>
+<span id="score">⭐ 0 / 50</span> ·
+<span id="lives">❤️❤️❤️</span> ·
+<span id="stage">Pálya 1/3</span>
+</p>
+<canvas id="game" width="384" height="240"></canvas>
+<p id="status">Gyűjts filamentet, ugorj a platformokra, kerüld a szörnyeket!</p>
+<div class="controls">
+<button id="left">◀</button>
+<button id="right">▶</button>
+<button id="jump">UGRÁS ↑</button>
+</div>
+<button id="start">▶ JÁTÉK INDÍTÁSA</button>
+<section id="coupon">
+<h2>🏆 GRATULÁLUNK!</h2>
+<h1>5 000 Ft</h1>
+<p>Ötlet Öntöde 3D – PRÓBAKUPON</p>
+<strong>BEMUTATÓ – NEM BEVÁLTHATÓ</strong>
+<p><button onclick="window.print()">Nyomtatás</button></p>
+</section>
+<p><small>Telefon: érintőgombok · Számítógép: nyilak és szóköz</small></p>
+</main>
+<script>
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+const c=$('game'),g=c.getContext('2d');
+const W=384,H=240,G=214;
+g.imageSmoothingEnabled=false;
+
+let mode='menu',level=0,score=0,lives=3;
+let player,cam=0,items=[],enemies=[],platforms=[];
+let goal=0,inv=0,last=0,acc=0;
+let keys={left:false,right:false};
+
+const themes=[
+['#172b4c','#294866','#527d84'],
+['#332747','#5a3d61','#99715e'],
+['#173d42','#286365','#5c8b7b']
+];
+
+function rect(x,y,w,h,col){
+g.fillStyle=col;
+g.fillRect(Math.round(x),Math.round(y),w,h);
+}
+function text(s,x,y,size,col){
+g.fillStyle=col;
+g.font=`bold ${size}px monospace`;
+g.textAlign='center';
+g.fillText(s,x,y);
+}
+function printer(x,y){
+rect(x+3,y+1,24,3,'#e6f0ed');
+rect(x,y+4,30,26,'#86aeb8');
+rect(x+3,y+7,24,17,'#24394f');
+rect(x+6,y+9,18,12,'#62b9b0');
+rect(x+10,y+13,3,3,'#14283b');
+rect(x+19,y+13,3,3,'#14283b');
+rect(x+13,y+18,7,2,'#14283b');
+rect(x+4,y+25,22,4,'#eac55f');
+rect(x+4,y+30,5,3,'#283e50');
+rect(x+21,y+30,5,3,'#283e50');
+}
+function spool(x,y){
+rect(x+3,y,13,3,'#f8d06b');
+rect(x+5,y+3,9,13,'#ed6e80');
+rect(x+8,y+5,3,9,'#a94368');
+rect(x+3,y+16,13,3,'#f8d06b');
+}
+function monster(x,y){
+rect(x+4,y+6,21,17,'#f3a45d');
+for(let i=0;i<5;i++){
+rect(x+i*5,y+19+(i%2)*3,4,8,'#e88d56');
+rect(x+i*5,y+4+(i%3)*2,4,4,'#f5c46b');
+}
+rect(x+8,y+11,4,4,'#263349');
+rect(x+19,y+11,4,4,'#263349');
+rect(x+12,y+19,10,2,'#9b4a52');
+}
+function hud(){
+$('score').textContent='⭐ '+score+' / 50';
+$('lives').textContent='❤️'.repeat(lives)+'♡'.repeat(3-lives);
+$('stage').textContent='Pálya '+(level+1)+'/3';
+}
+function setup(n){
+level=n;
+goal=1350+n*170;
+cam=0;
+player={x:24,y:G-33,vy:0,ground:false};
+platforms=[{x:0,y:G,w:goal+160,h:26}];
+items=[];
+enemies=[];
+for(let i=0;i<13;i++){
+let x=125+i*105,y=155-(i%3)*14;
+platforms.push({x,y,w:76,h:10});
+items.push({x:x+35,y:y-25,taken:false});
+items.push({x:x+65,y:G-23,taken:false});
+if(i%2)enemies.push({x:x+85,start:x+85,dir:1});
+}
+for(let i=0;i<8;i++){
+items.push({x:65+i*155,y:G-23,taken:false});
+}
+inv=70;
+$('status').textContent=[
+'A filamentraktár',
+'A hibás nyomatok terme',
+'A spagettiszörnyek műhelye'
+][n];
+hud();
+}
+function reset(){
+score=0;
+lives=3;
+mode='play';
+$('coupon').style.display='none';
+setup(0);
+}
+function jump(){
+if(mode==='play'&&player.ground){
+player.vy=-9.3;
+player.ground=false;
+}
+}
+function hurt(){
+if(inv)return;
+lives--;
+hud();
+inv=100;
+if(lives<=0){
+mode='over';
+$('status').textContent='Elfogytak az életeid. Indíts új játékot!';
+}
+}
+function win(){
+mode='win';
+$('status').textContent='🏆 Megmentetted a műhelyt!';
+$('coupon').style.display='block';
+}
+function update(){
+player.x=Math.max(0,Math.min(goal+30,
+player.x+(keys.right?2.7:0)-(keys.left?2.7:0)));
+const prev=player.y+33;
+player.vy=Math.min(10,player.vy+.43);
+player.y+=player.vy;
+player.ground=false;
+
+for(const p of platforms){
+if(player.x+26>p.x&&player.x+4<p.x+p.w&&
+prev<=p.y+5&&player.y+33>=p.y&&player.vy>=0){
+player.y=p.y-33;
+player.vy=0;
+player.ground=true;
+}
+}
+if(player.y>H+30){
+hurt();
+player.y=G-33;
+player.x=Math.max(0,player.x-90);
+player.vy=0;
+}
+cam=Math.max(0,Math.min(goal-W+120,player.x-115));
+if(inv)inv--;
+
+for(const o of items){
+if(!o.taken&&
+Math.abs(player.x+15-o.x)<19&&
+Math.abs(player.y+15-o.y)<22){
+o.taken=true;
+score++;
+hud();
+}
+}
+for(const e of enemies){
+e.x+=e.dir*(.7+level*.22);
+if(Math.abs(e.x-e.start)>35)e.dir*=-1;
+if(Math.abs(player.x+15-e.x-13)<25&&
+Math.abs(player.y+17-(G-14))<27&&!inv){
+hurt();
+}
+}
+if(player.x>goal-45){
+if(level<2){
+setup(level+1);
+}else if(score>=50){
+win();
+}else{
+$('status').textContent='Gyűjts még '+(50-score)+' filamentet!';
+player.x=goal-110;
+}
+}
+}
+function draw(){
+let th=themes[level];
+rect(0,0,W,H,th[0]);
+for(let i=0;i<9;i++){
+let x=i*65-(cam*.22%65);
+rect(x,40,43,143,th[1]);
+rect(x+8,58,27,42,th[2]);
+rect(x+12,115,19,32,'#223a50');
+rect(x+7,172,29,5,'#e9c574');
+}
+for(const p of platforms){
+let x=p.x-cam;
+if(x>-p.w&&x<W){
+rect(x,p.y,p.w,p.h,p.y===G?'#607b84':'#8ca7b2');
+rect(x,p.y,p.w,4,'#d7e8d5');
+}
+}
+for(const o of items){
+if(!o.taken&&o.x-cam>-25&&o.x-cam<W){
+spool(o.x-cam-8,o.y-8);
+}
+}
+for(const e of enemies){
+if(e.x-cam>-30&&e.x-cam<W){
+monster(e.x-cam,G-27);
+}
+}
+if(!inv||Math.floor(inv/6)%2===0){
+printer(player.x-cam,player.y);
+}
+rect(goal-cam,G-55,5,55,'#f4d36d');
+rect(goal-cam+5,G-55,24,17,'#62caa3');
+
+if(mode!=='play'){
+rect(30,40,324,72,'#101d33');
+text(
+mode==='menu'?'MENTSD MEG A MŰHELYT!':
+mode==='win'?'SIKERÜLT!':'JÁTÉK VÉGE',
+192,69,17,'#ffdb83'
+);
+text(
+mode==='menu'?'Ugrálj, gyűjts, kerüld a szörnyeket!':
+mode==='win'?'50 FILAMENT ÖSSZEGYŰJTVE':
+'Indíts új játékot!',
+192,91,10,'#eaf3ff'
+);
+}
+}
+function loop(t){
+let dt=Math.min(50,t-last||16);
+last=t;
+if(mode==='play'){
+acc+=dt;
+let count=0;
+while(acc>=16.667&&count++<3){
+update();
+acc-=16.667;
+}
+}else{
+acc=0;
+}
+draw();
+requestAnimationFrame(loop);
+}
+for(const k of ['left','right']){
+let b=$(k);
+b.addEventListener('pointerdown',e=>{
+e.preventDefault();
+b.setPointerCapture(e.pointerId);
+keys[k]=true;
+});
+for(const ev of ['pointerup','pointercancel','lostpointercapture']){
+b.addEventListener(ev,()=>keys[k]=false);
+}
+}
+$('jump').addEventListener('pointerdown',e=>{
+e.preventDefault();
+jump();
+});
+$('start').onclick=reset;
+window.addEventListener('keydown',e=>{
+if(['ArrowLeft','ArrowRight','ArrowUp',' '].includes(e.key)){
+e.preventDefault();
+}
+if(e.key==='ArrowLeft')keys.left=true;
+if(e.key==='ArrowRight')keys.right=true;
+if(e.key==='ArrowUp'||e.key===' ')jump();
+});
+window.addEventListener('keyup',e=>{
+if(e.key==='ArrowLeft')keys.left=false;
+if(e.key==='ArrowRight')keys.right=false;
+});
+setup(0);
+mode='menu';
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
+
