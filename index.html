@@ -33,7 +33,7 @@ main>*{display:none!important}
 <span id="stage">Pálya 1/3</span>
 </p>
 <canvas id="game" width="384" height="240"></canvas>
-<p id="status">Gyűjts filamentet, ugorj a platformokra, kerüld a szörnyeket!</p>
+<p id="status">Gyűjts filamentet, kerüld a szörnyeket!</p>
 <div class="controls">
 <button id="left">◀</button>
 <button id="right">▶</button>
@@ -52,15 +52,18 @@ main>*{display:none!important}
 <script>
 (()=>{
 'use strict';
+
 const $=id=>document.getElementById(id);
 const c=$('game'),g=c.getContext('2d');
-const W=384,H=240,G=214;
+const W=384,H=240,G=214,PW=30,PH=33;
+const TARGET=50;
+const GAP=45;
 g.imageSmoothingEnabled=false;
 
 let mode='menu',level=0,score=0,lives=3;
 let player,cam=0,items=[],enemies=[],platforms=[];
 let goal=0,inv=0,last=0,acc=0;
-let keys={left:false,right:false};
+const keys={left:false,right:false};
 
 const themes=[
 ['#172b4c','#294866','#527d84'],
@@ -107,29 +110,77 @@ rect(x+19,y+11,4,4,'#263349');
 rect(x+12,y+19,10,2,'#9b4a52');
 }
 function hud(){
-$('score').textContent='⭐ '+score+' / 50';
+$('score').textContent='⭐ '+score+' / '+TARGET;
 $('lives').textContent='❤️'.repeat(lives)+'♡'.repeat(3-lives);
 $('stage').textContent='Pálya '+(level+1)+'/3';
 }
+function addEnemy(x,y,minX,maxX,speed){
+enemies.push({x,y,minX,maxX,dir:1,speed});
+}
+
 function setup(n){
 level=n;
-goal=1350+n*170;
 cam=0;
-player={x:24,y:G-33,vy:0,ground:false};
-platforms=[{x:0,y:G,w:goal+160,h:26}];
 items=[];
 enemies=[];
+platforms=[];
+
+// Mindhárom pályán 45 pixeles átjárók.
+// A hosszabb lécek sem szűkítik le a réseket.
+let nextX=125;
+for(let i=0;i<12;i++){
+const width=(i===3||i===8)?95:60;
+const y=150-(i%3)*13;
+platforms.push({x:nextX,y,w:width,h:10});
+nextX+=width+GAP;
+}
+goal=nextX+30;
+platforms.unshift({x:0,y:G,w:goal+160,h:26});
+player={x:24,y:G-PH,vy:0,ground:true};
+
+// Öt filament fent.
+for(const index of [0,1,2,5,10]){
+const p=platforms[index+1];
+items.push({
+x:p.x+p.w/2,
+y:p.y-22,
+taken:false
+});
+}
+
+// Tizenöt filament lent.
+for(let i=0;i<15;i++){
+items.push({
+x:65+i*(goal-125)/14,
+y:G-21,
+taken:false
+});
+}
+
+// Tizenhárom alsó szörny mindhárom pályán.
 for(let i=0;i<13;i++){
-let x=125+i*105,y=155-(i%3)*14;
-platforms.push({x,y,w:60,h:10});
-items.push({x:x+35,y:y-25,taken:false});
-items.push({x:x+65,y:G-23,taken:false});
-if(i%2)enemies.push({x:x+85,start:x+85,dir:1});
+const x=95+i*(goal-180)/12;
+const patrol=45;
+addEnemy(
+x,G-27,
+Math.max(30,x-patrol),
+Math.min(goal-25,x+patrol),
+0.72+level*.16
+);
 }
-for(let i=0;i<8;i++){
-items.push({x:65+i*155,y:G-23,taken:false});
+
+// Két felső járőr a hosszabb léceken.
+for(const index of [3,8]){
+const p=platforms[index+1];
+const x=p.x+12;
+addEnemy(
+x,p.y-27,
+p.x+3,
+p.x+p.w-30,
+0.48+level*.12
+);
 }
-inv=70;
+inv=65;
 $('status').textContent=[
 'A filamentraktár',
 'A hibás nyomatok terme',
@@ -137,11 +188,14 @@ $('status').textContent=[
 ][n];
 hud();
 }
+
 function reset(){
 score=0;
 lives=3;
 mode='play';
 $('coupon').style.display='none';
+keys.left=false;
+keys.right=false;
 setup(0);
 }
 function jump(){
@@ -151,7 +205,7 @@ player.ground=false;
 }
 }
 function hurt(){
-if(inv)return;
+if(inv||mode!=='play')return;
 lives--;
 hud();
 inv=100;
@@ -165,28 +219,96 @@ mode='win';
 $('status').textContent='🏆 Megmentetted a műhelyt!';
 $('coupon').style.display='block';
 }
-function update(){
-player.x=Math.max(0,Math.min(goal+30,
-player.x+(keys.right?2.7:0)-(keys.left?2.7:0)));
-const prev=player.y+33;
-player.vy=Math.min(10,player.vy+.43);
-player.y+=player.vy;
+function overlap(ax,ay,aw,ah,b){
+return ax<b.x+b.w&&ax+aw>b.x&&
+ay<b.y+b.h&&ay+ah>b.y;
+}
+
+// Szilárd platformok mind a négy oldalon.
+// Először vízszintesen, majd függőlegesen
+// kezeljük az ütközéseket.
+function movePlayer(){
+const dx=(keys.right?2.7:0)-(keys.left?2.7:0);
+const oldX=player.x;
+player.x=Math.max(0,Math.min(goal+30,player.x+dx));
+
+// Oldalirányú ütközés.
+for(const p of platforms){
+if(p.y===G)continue;
+if(!overlap(player.x,player.y,PW,PH,p))continue;
+if(dx>0&&oldX+PW<=p.x){
+player.x=p.x-PW;
+}else if(dx<0&&oldX>=p.x+p.w){
+player.x=p.x+p.w;
+}
+}
+
+// Függőleges mozgás.
+const oldY=player.y;
+const oldTop=oldY;
+const oldBottom=oldY+PH;
+player.vy=Math.min(10,player.vy+0.43);
+const dy=player.vy;
+player.y+=dy;
 player.ground=false;
 
+// Lefelé: a léc tetején megáll.
+// Felfelé: a léc aljába ütközik.
+// A léc belsején nem haladhat át.
 for(const p of platforms){
-if(player.x+26>p.x&&player.x+4<p.x+p.w&&
-prev<=p.y+5&&player.y+33>=p.y&&player.vy>=0){
-player.y=p.y-33;
+const horizontal=
+player.x<p.x+p.w&&player.x+PW>p.x;
+if(!horizontal)continue;
+
+if(dy>=0&&
+oldBottom<=p.y&&
+player.y+PH>=p.y){
+player.y=p.y-PH;
 player.vy=0;
 player.ground=true;
 }
-}
-if(player.y>H+30){
-hurt();
-player.y=G-33;
-player.x=Math.max(0,player.x-90);
+else if(dy<0&&
+oldTop>=p.y+p.h&&
+player.y<=p.y+p.h){
+player.y=p.y+p.h;
 player.vy=0;
 }
+}
+
+// A talajon maradás ellenőrzése.
+if(player.y+PH>=G){
+player.y=G-PH;
+player.vy=0;
+player.ground=true;
+}
+
+// Biztonsági helyreállítás, ha valamiért
+// egy platform belsejébe kerülne a figura.
+for(const p of platforms){
+if(p.y===G)continue;
+if(!overlap(player.x,player.y,PW,PH,p))continue;
+const leftPen=player.x+PW-p.x;
+const rightPen=p.x+p.w-player.x;
+const topPen=player.y+PH-p.y;
+const bottomPen=p.y+p.h-player.y;
+const minPen=Math.min(leftPen,rightPen,topPen,bottomPen);
+if(minPen===topPen){
+player.y=p.y-PH;
+player.vy=0;
+player.ground=true;
+}else if(minPen===bottomPen){
+player.y=p.y+p.h;
+player.vy=0;
+}else if(minPen===leftPen){
+player.x=p.x-PW;
+}else{
+player.x=p.x+p.w;
+}
+}
+}
+
+function update(){
+movePlayer();
 cam=Math.max(0,Math.min(goal-W+120,player.x-115));
 if(inv)inv--;
 
@@ -199,42 +321,62 @@ score++;
 hud();
 }
 }
+
+// Alsó és felső járőrök.
 for(const e of enemies){
-e.x+=e.dir*(.7+level*.22);
-if(Math.abs(e.x-e.start)>35)e.dir*=-1;
-if(Math.abs(player.x+15-e.x-13)<25&&
-Math.abs(player.y+17-(G-14))<27&&!inv){
+e.x+=e.dir*e.speed;
+if(e.x>=e.maxX){
+e.x=e.maxX;
+e.dir=-1;
+}
+if(e.x<=e.minX){
+e.x=e.minX;
+e.dir=1;
+}
+if(!inv&&overlap(player.x,player.y,PW,PH,{
+x:e.x+3,y:e.y+5,w:22,h:21
+})){
 hurt();
 }
 }
+
+if(mode!=='play')return;
+
 if(player.x>goal-45){
 if(level<2){
 setup(level+1);
-}else if(score>=50){
+}else if(score>=TARGET){
 win();
 }else{
-$('status').textContent='Gyűjts még '+(50-score)+' filamentet!';
+$('status').textContent=
+'Még '+(TARGET-score)+
+' filament hiányzik! Menj vissza értük!';
 player.x=goal-110;
 }
 }
 }
+
 function draw(){
-let th=themes[level];
+const th=themes[level];
 rect(0,0,W,H,th[0]);
+
 for(let i=0;i<9;i++){
-let x=i*65-(cam*.22%65);
+const x=i*65-(cam*.22%65);
 rect(x,40,43,143,th[1]);
 rect(x+8,58,27,42,th[2]);
 rect(x+12,115,19,32,'#223a50');
 rect(x+7,172,29,5,'#e9c574');
 }
+
 for(const p of platforms){
-let x=p.x-cam;
+const x=p.x-cam;
 if(x>-p.w&&x<W){
-rect(x,p.y,p.w,p.h,p.y===G?'#607b84':'#8ca7b2');
+rect(x,p.y,p.w,p.h,
+p.y===G?'#607b84':'#8ca7b2');
 rect(x,p.y,p.w,4,'#d7e8d5');
 }
 }
+
 for(const o of items){
 if(!o.taken&&o.x-cam>-25&&o.x-cam<W){
 spool(o.x-cam-8,o.y-8);
@@ -242,12 +384,13 @@ spool(o.x-cam-8,o.y-8);
 }
 for(const e of enemies){
 if(e.x-cam>-30&&e.x-cam<W){
-monster(e.x-cam,G-27);
+monster(e.x-cam,e.y);
 }
 }
 if(!inv||Math.floor(inv/6)%2===0){
 printer(player.x-cam,player.y);
 }
+
 rect(goal-cam,G-55,5,55,'#f4d36d');
 rect(goal-cam+5,G-55,24,17,'#62caa3');
 
@@ -266,8 +409,9 @@ mode==='win'?'50 FILAMENT ÖSSZEGYŰJTVE':
 );
 }
 }
+
 function loop(t){
-let dt=Math.min(50,t-last||16);
+const dt=Math.min(50,t-last||16);
 last=t;
 if(mode==='play'){
 acc+=dt;
@@ -282,22 +426,27 @@ acc=0;
 draw();
 requestAnimationFrame(loop);
 }
+
 for(const k of ['left','right']){
-let b=$(k);
+const b=$(k);
 b.addEventListener('pointerdown',e=>{
 e.preventDefault();
 b.setPointerCapture(e.pointerId);
 keys[k]=true;
 });
-for(const ev of ['pointerup','pointercancel','lostpointercapture']){
+for(const ev of [
+'pointerup','pointercancel','lostpointercapture'
+]){
 b.addEventListener(ev,()=>keys[k]=false);
 }
 }
+
 $('jump').addEventListener('pointerdown',e=>{
 e.preventDefault();
 jump();
 });
 $('start').onclick=reset;
+
 window.addEventListener('keydown',e=>{
 if(['ArrowLeft','ArrowRight','ArrowUp',' '].includes(e.key)){
 e.preventDefault();
@@ -310,6 +459,7 @@ window.addEventListener('keyup',e=>{
 if(e.key==='ArrowLeft')keys.left=false;
 if(e.key==='ArrowRight')keys.right=false;
 });
+
 setup(0);
 mode='menu';
 requestAnimationFrame(loop);
@@ -317,4 +467,3 @@ requestAnimationFrame(loop);
 </script>
 </body>
 </html>
-
